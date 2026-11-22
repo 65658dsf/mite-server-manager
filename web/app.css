@@ -92,12 +92,18 @@ h1,h2,p { margin:0 }
 .ore { position:absolute; width:5px; height:5px; background:#a9ef7870; box-shadow:9px -6px #a9ef7840,-7px -8px #a9ef7828 }
 .ore-one { right:41%; bottom:17% }
 .ore-two { right:10%; top:19% }
-.server-info { display:flex; align-items:center; min-width:0; gap:14px }
+.server-info { display:flex; flex:1 1 300px; align-items:center; min-width:0; gap:14px }
 .server-emblem { width:54px; height:54px; border:1px solid #57745a; border-radius:11px; background:#294335; display:grid; place-items:center; flex:none }
 .server-emblem i { display:block; width:23px; height:25px; background:conic-gradient(from 120deg,#6eaa62 0 33.33%,#a9e68c 33.33% 66.66%,#d5f3bf 66.66%); clip-path:polygon(50% 0,100% 26%,100% 76%,50% 100%,0 76%,0 26%); position:relative }
 .server-emblem i::after { content:""; position:absolute; inset:0; background:#4f8b54; clip-path:polygon(50% 48%,100% 26%,100% 76%,50% 100%) }
 .server-text { min-width:0 }
 .server-info h2 { font-size:22px; letter-spacing:.005em; font-weight:700; overflow-wrap:anywhere }
+.server-loader { display:flex; flex:none; align-items:center; gap:9px; padding-inline-start:14px; border-inline-start:1px solid #44604e }
+.server-loader strong, .server-loader small { display:block; line-height:1.35; white-space:nowrap }
+.server-loader strong { font-size:12px; font-weight:650 }
+.server-loader small { color:#b4cbb9; font-size:11px; margin-top:2px }
+.stack-mark { width:17px; height:14px; flex:none; border:1.5px solid #90ac9a; border-radius:3px; position:relative }
+.stack-mark::before { content:""; position:absolute; top:5px; left:0; right:0; border-top:1.5px solid #90ac9a }
 .phase-row { display:flex; flex-wrap:wrap; gap:7px; align-items:center; color:#c0d2c3; font-size:12px; margin-top:3px }
 .pack-version { padding:1px 6px; border:1px solid #44634e; border-radius:6px; color:#c4e8b3; font:11px/1.45 var(--mono) }
 .phase-row .update-badge { min-height:22px; padding:1px 7px; font-size:11px }
@@ -107,7 +113,7 @@ h1,h2,p { margin:0 }
 .phase-dot[data-tone="running"] { background:var(--accent); box-shadow:0 0 0 3px #a9ef7820 }
 .phase-dot[data-tone="busy"] { background:#f5cc83; box-shadow:0 0 0 3px #f5cc8320 }
 .phase-dot[data-tone="error"] { background:var(--danger); box-shadow:0 0 0 3px #fea59b20 }
-.server-actions { display:flex; gap:8px; align-items:center }
+.server-actions { display:flex; flex:none; gap:8px; align-items:center; margin-inline-start:auto }
 .btn { border:1px solid #3a4a41; background:#212f28; border-radius:8px; color:var(--text); padding:8px 13px; min-height:36px; display:inline-flex; gap:8px; align-items:center; justify-content:center; font-weight:610; white-space:nowrap }
 .btn:not(:disabled):hover { background:#2a3e32; border-color:#657c6c }
 .btn.primary { background:var(--accent); border-color:var(--accent); color:#172a16; font-weight:730 }

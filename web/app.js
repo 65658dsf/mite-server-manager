@@ -203,6 +203,11 @@ function updateDirectoryText() {
   version.hidden = !settings?.packVersion;
   version.textContent = settings?.packVersion || '';
   version.title = t('MITE Modern ITE 服务端包版本', 'MITE Modern ITE server pack version');
+  const legacy = isLegacyServer();
+  byId('server-loader').hidden = !name;
+  byId('loader-label').textContent = legacy ? 'Fish Mod Loader' : 'NeoForge';
+  byId('loader-game').textContent = legacy ? t('Minecraft 1.6.4 服务端', 'Minecraft 1.6.4 server')
+    : t('Minecraft 服务端', 'Minecraft server');
   byId('runtime-java-requirement').textContent = t('适用于下一次启动，需要 ' + javaRequirement() + '。',
     'Applies at the next launch. Requires ' + javaRequirement() + '.');
   const major = settings?.javaMajor ?? 21;
