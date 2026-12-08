@@ -14,6 +14,7 @@ import (
 type ServerPackUpdateCheck struct {
 	InstalledVersion string             `json:"installedVersion"`
 	Release          *ServerPackRelease `json:"release,omitempty"`
+	FromMirror       bool               `json:"fromMirror,omitempty"`
 }
 
 type checkedServerPackUpdate struct {
@@ -43,12 +44,12 @@ func (a *App) CheckServerPackUpdate() (ServerPackUpdateCheck, error) {
 		return ServerPackUpdateCheck{}, nil
 	}
 
-	releases, err := a.ListServerPacks()
+	catalog, err := a.loadPackVersions()
 	if err != nil {
 		return ServerPackUpdateCheck{}, err
 	}
 	var latest *ServerPackRelease
-	for _, release := range releases {
+	for _, release := range catalog.releases {
 		if compareServerPackVersions(release.Version, installed.Version) <= 0 {
 			continue
 		}
@@ -66,7 +67,7 @@ func (a *App) CheckServerPackUpdate() (ServerPackUpdateCheck, error) {
 	if latest != nil {
 		a.checkedPackUpdate = &checkedServerPackUpdate{directory: directory, installed: installed.Version, release: *latest}
 	}
-	return ServerPackUpdateCheck{InstalledVersion: installed.Version, Release: latest}, nil
+	return ServerPackUpdateCheck{InstalledVersion: installed.Version, Release: latest, FromMirror: catalog.mirror}, nil
 }
 
 func (a *App) BeginServerPackUpdate(id int, installedVersion string) error {

@@ -324,6 +324,7 @@ function renderPackUpdate() {
   const unknown = updateCheck.result && !updateCheck.result.installedVersion;
   const checkedMessage = unknown
     ? t('无法识别已安装的服务端包版本。', 'Could not identify the installed server pack version.')
+    : updateCheck.result?.fromMirror ? t('MCIM 镜像中未发现更新的服务端包。', 'No newer server pack was found on the MCIM mirror.')
     : t('当前服务端包已是最新版本。', 'The server pack is up to date.');
   button.hidden = !Boolean(api?.CheckServerPackUpdate && (packUpdateKey() || status));
   button.disabled = inTransition || (updateCheck.loading && !status);
@@ -332,7 +333,7 @@ function renderPackUpdate() {
     : available ? t('有更新', 'Update available')
       : status ? t('更新结果', 'Update result')
         : updateCheck.loading ? t('检查更新中…', 'Checking updates…')
-          : failed ? t('重试检查', 'Retry update check') : t('检查更新', 'Check updates');
+          : failed ? t('检查失败 · 查看选项', 'Check failed · View options') : t('检查更新', 'Check updates');
   button.title = failed ? t('无法检查更新。', 'Could not check for updates. ') + ' ' + updateCheck.error
     : (updateCheck.result && !available) ? checkedMessage : '';
   if (!updateDialog.open) return;
@@ -372,8 +373,9 @@ function renderPackUpdate() {
   begin.hidden = !available || working;
   begin.disabled = !canConfirm || draft;
   const check = byId('recheck-server-pack');
-  check.hidden = !status || working;
+  check.hidden = (!status && !failed) || working;
   check.disabled = updateCheck.loading;
+  byId('manual-pack-update').hidden = working || !(failed || status?.phase === 'error');
   const cancel = byId('cancel-server-pack-update');
   cancel.hidden = !status || !packIsWorking();
   cancel.disabled = Boolean(packAction);
@@ -405,7 +407,7 @@ function renderPackUpdate() {
 }
 
 function openPackUpdate() {
-  if (!currentUpdateStatus() && !updateCheck.result?.release) {
+  if (!currentUpdateStatus() && !updateCheck.result?.release && !updateCheck.error) {
     void checkPackUpdate();
     return;
   }
@@ -538,6 +540,7 @@ function renderPackState() {
   const message = packRuntimeError || packStatus.error || '';
   if (problem.textContent !== message) problem.textContent = message;
   problem.hidden = !message;
+  byId('manual-pack-download').hidden = packStatus.phase !== 'error' || packIsBusy();
 }
 
 function renderPackDialog() {
@@ -556,8 +559,8 @@ function renderPackDialog() {
   packRelease.replaceChildren(prompt, ...options);
   packRelease.value = selectedPack;
   packRelease.disabled = packListing || !options.length || packIsBusy();
-  catalog.textContent = packListing ? t('正在读取 CurseForge 版本列表…', 'Loading versions from CurseForge…')
-    : packListError ? t('无法读取服务端包列表，请重试。', 'Could not load the server pack list. Try again.')
+  catalog.textContent = packListing ? t('正在读取服务端版本列表…', 'Loading server pack versions…')
+    : packListError ? t('无法读取服务端版本，可重试或前往 CurseForge 手动下载。', 'Could not load server pack versions. Retry or download manually on CurseForge.')
       : (packReleases && !options.length) ? t('未找到可下载的服务端包。', 'No server packs are available to download.') : '';
   catalog.title = packListError;
   catalog.dataset.error = String(Boolean(packListError));
@@ -605,6 +608,8 @@ async function loadPackReleases() {
     if (!packSelectedRelease()) selectedPack = packReleases.length ? String(packReleases[0].id) : '';
   } catch (error) {
     packListError = errorMessage(error);
+    packReleases = null;
+    selectedPack = '';
   } finally {
     packListing = false;
     renderPackDialog();
@@ -992,7 +997,8 @@ function actions() {
   byId('refresh-updated-runtime').addEventListener('click', loadUpdatedServer);
   byId('close-pack-dialog').addEventListener('click', () => packDialog.close());
   byId('retry-pack-catalog').addEventListener('click', loadPackReleases);
-  byId('open-pack-source').addEventListener('click', () => api.OpenServerPackPage().catch(error => toast(errorMessage(error), 'error')));
+  document.querySelectorAll('[data-pack-source]').forEach(button =>
+    button.addEventListener('click', () => api.OpenServerPackPage().catch(error => toast(errorMessage(error), 'error'))));
   packRelease.addEventListener('change', () => {
     selectedPack = packRelease.value;
     renderPackDialog();

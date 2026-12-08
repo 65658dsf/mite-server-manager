@@ -83,6 +83,7 @@
                 <progress id="pack-progress" class="pack-progress" aria-label="服务端包下载进度" data-en-aria-label="Server pack download progress" hidden></progress>
                 <p id="pack-progress-detail"></p>
                 <p id="pack-setup-error" role="alert" hidden></p>
+                <button class="btn quiet compact" id="manual-pack-download" data-pack-source data-en="Download manually on CurseForge ↗" type="button" hidden>前往 CurseForge 手动下载 ↗</button>
               </div>
               <div id="log-lines"></div>
             </div>
@@ -167,7 +168,7 @@
       <pre id="pack-changelog-text" tabindex="0"></pre>
     </section>
     <div class="dialog-actions pack-dialog-actions">
-      <button class="btn quiet compact" type="button" id="open-pack-source" data-en="Open CurseForge ↗">查看 CurseForge ↗</button>
+      <button class="btn quiet compact" type="button" id="open-pack-source" data-pack-source data-en="Download manually on CurseForge ↗">前往 CurseForge 手动下载 ↗</button>
       <button class="btn" type="button" id="retry-pack-catalog" data-en="Retry list" hidden>重读版本列表</button>
       <button class="btn" type="button" id="close-pack-dialog" data-en="Back">返回</button>
       <button class="btn primary" type="button" id="begin-server-pack" data-en="Download and unpack" disabled>下载并解压</button>
@@ -202,6 +203,7 @@
     <p id="update-blocked" class="pack-dialog-status"></p>
     <div class="dialog-actions pack-dialog-actions">
       <button class="btn quiet compact" type="button" id="recheck-server-pack" data-en="Check updates" hidden>检查更新</button>
+      <button class="btn quiet compact" type="button" id="manual-pack-update" data-pack-source data-en="Download manually on CurseForge ↗" hidden>前往 CurseForge 手动下载 ↗</button>
       <button class="btn" type="button" id="close-pack-update" data-en="Close" autofocus>关闭</button>
       <button class="btn stop-button" type="button" id="cancel-server-pack-update" data-en="Cancel update" hidden>取消更新</button>
       <button class="btn" type="button" id="refresh-updated-runtime" data-en="Reload server settings" hidden>重新载入服务端</button>

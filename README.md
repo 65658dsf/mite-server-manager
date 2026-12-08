@@ -11,6 +11,8 @@
 5. **服务器与 MITE** 从当前服务端的本体和 ITE JAR 读取内置玩法默认值及中英文翻译，并合并 `config/mite-common.toml` 和 `config/modern_ite-common.toml` 中的实际配置。标有 **JAR 默认** 的选项可以在首次开服前编辑；保存时仅写入改动项。由模组运行时生成的其他选项在首次开服后出现。可按名称、说明和配置键搜索，已有文件可切换到原文。旧版支持 `server.properties`、`mite-ite-cfg.json`、`MITE-ITF-Reborn.json` 和 `mite-extreme-lh.cfg`。停服后保存，下一次启动时加载更改。
 6. 管理器打开时检查已识别的 MITE Modern ITE 服务端更新。发现新版后可在控制台查看更新日志。停服并确认风险后，管理器先把服务端备份为 ZIP，保存在同级的 `MITE-Server-Backups` 目录，再下载并校验新版，更新整合包管理的文件。若需恢复，可把备份解压到新的空目录，再在管理器中选中恢复后的服务端。
 
+服务端版本列表、启动时的更新检测和 ZIP 下载会按公网 IP 选择来源。中国大陆优先使用 MCIM，其他地区或无法识别地区时优先使用 CurseForge。首选来源失败时会自动尝试另一来源。MCIM 的文件入口有时会跳转到 CurseForge CDN；两条线路均不可用时，可以在下载或更新窗口点 **前往 CurseForge 手动下载**，在对应客户端版本的附加文件中选择服务端 ZIP。
+
 管理器通过进程输入和输出来控制由本窗口启动的本地服务端。窗口使用 Windows 的 Microsoft Edge WebView2 Runtime。
 
 右上角可切换 **简体中文 / English**，应用会记住选择。

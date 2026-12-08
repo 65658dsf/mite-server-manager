@@ -40,6 +40,19 @@ var (
 	curseClientName  = regexp.MustCompile("(?i)^MITE-Modern-ITE-(" + cursePackVersion + ")-CurseForge(?:-[A-Za-z0-9.-]+)?\\.zip$")
 )
 
+// Public server attachments whose website records omit hashes. These were
+// hashed directly from the official CDN. New IDs still use published metadata.
+var knownServerPackSHA1 = map[int]string{
+	9627505:  "73abea00742b81e4982425131359f31c4bf8ae83",
+	9679870:  "b128ab618db480c79275e091728ebb6e2a314e14",
+	9718794:  "8ee37cabc543dc3dd0e19cd142ec3aa914429252",
+	9728437:  "0a2e6c54d158c729d0f0906ff6471cab428d1c45",
+	9785391:  "9540e296c9b338cb8ad989ebc8f47cfbffa4d7d5",
+	9825829:  "c0ff502b72675664c538dee681a1569ab38abca6",
+	9868132:  "3a5c1e321764a73fc81c03fbde1243ee083edb34",
+	10085157: "d72f1d49f9d189bb1fe831566815641746b19402",
+}
+
 type ServerPackRelease struct {
 	ID         int    `json:"id"`
 	ClientID   int    `json:"clientId"`
@@ -51,6 +64,14 @@ type ServerPackRelease struct {
 }
 
 type curseForgeSiteFile struct {
+	// CFCore field names used by MCIM differ from the CurseForge website API.
+	ModID                  int      `json:"modId"`
+	FileStatus             int      `json:"fileStatus"`
+	FileDate               string   `json:"fileDate"`
+	Available              bool     `json:"isAvailable"`
+	IsServerPack           bool     `json:"isServerPack"`
+	ServerPackFileID       int      `json:"serverPackFileId"`
+	AlternateFileID        int      `json:"alternateFileId"`
 	ID                     int      `json:"id"`
 	ProjectID              int      `json:"projectId"`
 	ParentProjectFileID    int      `json:"parentProjectFileId"`
@@ -76,16 +97,20 @@ type curseForgeSiteFiles struct {
 	} `json:"pagination"`
 }
 
-func listMiteServerPacks(ctx context.Context, client *http.Client) ([]ServerPackRelease, error) {
+func listPackSource(ctx context.Context, client *http.Client, mirror bool) ([]ServerPackRelease, error) {
 	const pageSize, maxPages, workers = 20, 3, 4
-	client = curseForgeClient(client, curseForgeSiteHost)
+	base, host := curseForgeFilesPath, curseForgeSiteHost
+	if mirror {
+		base, host = mirrorFilesAPI, packMirrorHost
+	}
+	api := curseForgeClient(client, host)
 	var parents []curseForgeSiteFile
 	var firstErr error
 	for page := range maxPages {
 		index := page * pageSize
-		endpoint := fmt.Sprintf("%s?index=%d&pageSize=%d", curseForgeFilesPath, index, pageSize)
+		endpoint := fmt.Sprintf("%s?index=%d&pageSize=%d", base, index, pageSize)
 		var files curseForgeSiteFiles
-		if err := requestCurseForgeJSON(ctx, client, endpoint, &files); err != nil {
+		if err := requestCurseForgeJSON(ctx, api, endpoint, &files); err != nil {
 			if page == 0 {
 				return nil, err
 			}
@@ -93,6 +118,9 @@ func listMiteServerPacks(ctx context.Context, client *http.Client) ([]ServerPack
 			break
 		}
 		for _, file := range files.Data {
+			if mirror {
+				file = file.fromMirror()
+			}
 			if file.published() && file.ParentProjectFileID == 0 && curseClientName.MatchString(file.FileName) &&
 				(file.AdditionalFilesCount == nil || *file.AdditionalFilesCount > 0) {
 				parents = append(parents, file)
@@ -120,7 +148,13 @@ func listMiteServerPacks(ctx context.Context, client *http.Client) ([]ServerPack
 				if ctx.Err() != nil {
 					return
 				}
-				releases, err := curseForgeAdditionalPacks(ctx, client, parent)
+				var releases []ServerPackRelease
+				var err error
+				if mirror {
+					releases, err = mirrorAdditionalPacks(ctx, client, parent)
+				} else {
+					releases, err = curseForgeAdditionalPacks(ctx, api, parent)
+				}
 				results <- result{releases: releases, err: err}
 			}
 		})
@@ -141,14 +175,18 @@ func listMiteServerPacks(ctx context.Context, client *http.Client) ([]ServerPack
 			}
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if len(releases) == 0 && firstErr != nil {
-		return nil, firstErr
-	}
 	sort.Slice(releases, func(i, j int) bool { return releases[i].ClientID > releases[j].ClientID })
-	return releases, nil
+	if err := ctx.Err(); err != nil {
+		return releases, err
+	}
+	if mirror && firstErr == nil && len(releases) > 0 {
+		for _, parent := range parents {
+			if parent.ID > releases[0].ClientID {
+				return releases, errors.New("the mirror could not confirm an attachment for the latest client release")
+			}
+		}
+	}
+	return releases, firstErr
 }
 
 func (file curseForgeSiteFile) published() bool {
@@ -162,9 +200,13 @@ func curseForgeAdditionalPacks(ctx context.Context, client *http.Client, parent 
 	if err := requestCurseForgeJSON(ctx, client, fmt.Sprintf("%s/%d/additional-files", curseForgeFilesPath, parent.ID), &files); err != nil {
 		return nil, err
 	}
+	return matchAdditionalPacks(parent, files.Data), nil
+}
+
+func matchAdditionalPacks(parent curseForgeSiteFile, files []curseForgeSiteFile) []ServerPackRelease {
 	clientVersion := curseClientName.FindStringSubmatch(parent.FileName)[1]
-	releases := make([]ServerPackRelease, 0, len(files.Data))
-	for _, file := range files.Data {
+	releases := make([]ServerPackRelease, 0, len(files))
+	for _, file := range files {
 		if !file.published() || file.ParentProjectFileID != parent.ID || file.IsCompatibleWithClient {
 			continue
 		}
@@ -186,22 +228,35 @@ func curseForgeAdditionalPacks(ctx context.Context, client *http.Client, parent 
 			releases = append(releases, release)
 		}
 	}
-	return releases, nil
+	return releases
 }
 
-func getMiteClientChangelog(ctx context.Context, client *http.Client, clientID int) (string, error) {
-	if clientID <= 0 {
-		return "", errors.New("invalid CurseForge file ID")
+func getPackChangelogSource(ctx context.Context, client *http.Client, clientID int, mirror bool) (string, error) {
+	if mirror {
+		var result struct {
+			Data *string `json:"data"`
+		}
+		endpoint := fmt.Sprintf("%s/%d/changelog", mirrorFilesAPI, clientID)
+		if err := requestCurseForgeJSON(ctx, curseForgeClient(client, packMirrorHost), endpoint, &result); err != nil {
+			return "", err
+		}
+		if result.Data == nil {
+			return "", errors.New("missing mirrored changelog")
+		}
+		return curseForgeChangelogText(*result.Data), nil
 	}
 	var response struct {
-		Body string `json:"changelogBody"`
+		Body *string `json:"changelogBody"`
 	}
 	client = curseForgeClient(client, curseForgeSiteHost)
 	endpoint := fmt.Sprintf("%s/%d/change-log", curseForgeFilesPath, clientID)
 	if err := requestCurseForgeJSON(ctx, client, endpoint, &response); err != nil {
 		return "", err
 	}
-	return curseForgeChangelogText(response.Body), nil
+	if response.Body == nil {
+		return "", errors.New("missing CurseForge changelog")
+	}
+	return curseForgeChangelogText(*response.Body), nil
 }
 
 func curseForgeChangelogText(source string) string {
@@ -259,7 +314,7 @@ func curseForgeChangelogText(source string) string {
 
 func validServerPackRelease(release ServerPackRelease) bool {
 	match := curseServerName.FindStringSubmatch(release.FileName)
-	if release.ID <= 0 || release.ClientID <= 0 || release.ID == release.ClientID ||
+	if !validServerPackVersion(release.Version) || release.ID <= 0 || release.ClientID <= 0 || release.ID == release.ClientID ||
 		release.FileLength <= 0 || release.FileLength > maxServerPackArchiveBytes ||
 		match == nil || !strings.EqualFold(match[1], release.Version) ||
 		(release.ID == verifiedServerPackID && release.FileLength != verifiedPackLength) {
@@ -272,17 +327,14 @@ func validServerPackRelease(release ServerPackRelease) bool {
 	return err == nil && len(digest) == sha1.Size
 }
 
-func downloadMiteServerPack(ctx context.Context, client *http.Client, release ServerPackRelease, destination string, report func(phase string, received, total int64)) error {
-	if !validServerPackRelease(release) {
-		return errors.New("invalid CurseForge server pack metadata")
-	}
-	client = curseForgeClient(client, curseForgeFileHost)
-	endpoint := fmt.Sprintf("https://%s/files/%d/%d/%s", curseForgeFileHost, release.ID/1000, release.ID%1000, release.FileName)
+func downloadPackSource(ctx context.Context, client *http.Client, mirror bool, release ServerPackRelease, destination string, report func(phase string, received, total int64)) error {
+	client, endpoint := packFileEndpoint(client, mirror, release.ID, release.FileName)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return err
 	}
 	request.Header.Set("Accept", "application/zip")
+	request.Header.Set("User-Agent", packUserAgent)
 	response, err := client.Do(request)
 	if err != nil {
 		return err
@@ -312,8 +364,11 @@ func downloadMiteServerPack(ctx context.Context, client *http.Client, release Se
 		return fmt.Errorf("downloaded %d bytes, expected %d", length, release.FileLength)
 	}
 	progress.notify("verifying")
-	if release.SHA1 != "" && !strings.EqualFold(hex.EncodeToString(hash1.Sum(nil)), release.SHA1) {
-		return errors.New("server pack SHA-1 verification failed")
+	digest := hex.EncodeToString(hash1.Sum(nil))
+	for _, expected := range []string{release.SHA1, knownServerPackSHA1[release.ID]} {
+		if expected != "" && !strings.EqualFold(digest, expected) {
+			return errors.New("server pack SHA-1 verification failed")
+		}
 	}
 	if release.ID == verifiedServerPackID && hex.EncodeToString(hash256.Sum(nil)) != verifiedPackSHA256 {
 		return errors.New("server pack SHA-256 verification failed")
@@ -321,6 +376,9 @@ func downloadMiteServerPack(ctx context.Context, client *http.Client, release Se
 	archive, err := zip.NewReader(file, length)
 	if err != nil || len(archive.File) == 0 {
 		return errors.New("CurseForge download is not a valid ZIP archive")
+	}
+	if _, err := inspectServerPack(ctx, archive.File); err != nil {
+		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -350,13 +408,13 @@ func (writer *packProgressWriter) notify(phase string) {
 	}
 }
 
-func curseForgeClient(client *http.Client, host string) *http.Client {
+func curseForgeClient(client *http.Client, hosts ...string) *http.Client {
 	if client == nil {
 		client = http.DefaultClient
 	}
 	restricted := *client
 	restricted.CheckRedirect = func(request *http.Request, previous []*http.Request) error {
-		if request.URL.Scheme != "https" || !strings.EqualFold(request.URL.Host, host) ||
+		if request.URL.Scheme != "https" || !slices.Contains(hosts, strings.ToLower(request.URL.Host)) ||
 			request.URL.User != nil || len(previous) >= 4 {
 			return errors.New("CurseForge redirected to an unexpected destination")
 		}
@@ -374,13 +432,14 @@ func requestCurseForgeJSON(ctx context.Context, client *http.Client, endpoint st
 		return err
 	}
 	request.Header.Set("Accept", "application/json")
+	request.Header.Set("User-Agent", packUserAgent)
 	response, err := client.Do(request)
 	if err != nil {
 		return err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("CurseForge returned HTTP %d", response.StatusCode)
+		return packHTTPStatus(response.StatusCode)
 	}
 	const maxResponseSize = 2 << 20
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseSize+1))

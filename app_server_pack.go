@@ -141,12 +141,18 @@ func installedServerPackVersion(directory string) string {
 }
 
 func (a *App) ListServerPacks() ([]ServerPackRelease, error) {
+	catalog, err := a.loadPackVersions()
+	if len(catalog.releases) > 0 {
+		return catalog.releases, nil
+	}
+	return nil, err
+}
+
+func (a *App) loadPackVersions() (packCatalog, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	releases, err := listMiteServerPacks(ctx, &http.Client{Timeout: 12 * time.Second})
-	if err != nil {
-		return nil, fmt.Errorf(a.text("无法读取 CurseForge 服务端版本。%w", "Could not load the CurseForge server pack releases. %w"), err)
-	}
+	catalog, err := readPackCatalog(ctx, &http.Client{Timeout: 8 * time.Second}, mainlandPackNetwork())
+	releases := catalog.releases
 	byID := make(map[int]ServerPackRelease, len(releases))
 	filtered := make([]ServerPackRelease, 0, len(releases))
 	for _, release := range releases {
@@ -159,7 +165,11 @@ func (a *App) ListServerPacks() ([]ServerPackRelease, error) {
 	a.mu.Lock()
 	a.serverPackReleases = byID
 	a.mu.Unlock()
-	return filtered, nil
+	catalog.releases = filtered
+	if err != nil {
+		return catalog, fmt.Errorf(a.text("未能确认最新服务端版本，请前往 CurseForge 手动查看。%w", "Could not confirm the latest server pack. Check manually on CurseForge. %w"), err)
+	}
+	return catalog, nil
 }
 
 func (a *App) GetServerPackChangelog(id int) (string, error) {
@@ -286,7 +296,9 @@ func (a *App) withDownloadedPack(ctx context.Context, root string, release Serve
 		a.mu.Unlock()
 	}
 
-	if err := downloadMiteServerPack(ctx, &http.Client{Timeout: 20 * time.Minute}, release, archive, report); err != nil {
+	client := packDownloadClient()
+	defer client.CloseIdleConnections()
+	if err := downloadMiteServerPack(ctx, client, mainlandPackNetwork(), release, archive, report); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
