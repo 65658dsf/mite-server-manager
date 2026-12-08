@@ -4,6 +4,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -20,37 +21,103 @@ type ConfigField struct {
 	Description string   `json:"description,omitempty"`
 	Min         *float64 `json:"min,omitempty"`
 	Max         *float64 `json:"max,omitempty"`
+	Bundled     bool     `json:"bundled,omitempty"`
 }
 
 type tomlFormField struct {
 	ConfigField
-	start, end int
-	kind       unstable.Kind
+	start, end   int
+	kind         unstable.Kind
+	path, labels []string
 }
 
-func readTOMLFields(text string) ([]ConfigField, error) {
-	entries, err := tomlFormFields(text)
+// Table insertion offsets let a newly bundled option be written without rewriting
+// the rest of the user's TOML, including its comments and quoted keys.
+type tomlLayout struct {
+	fields   []tomlFormField
+	tables   map[string]int
+	occupied map[string]bool
+	leaves   map[string]bool
+}
+
+func (layout tomlLayout) missing(entry tomlFormField) bool {
+	if entry.Type == "raw" || layout.occupied[entry.ID] {
+		return false
+	}
+	for i := 1; i < len(entry.path); i++ {
+		if layout.leaves[configFieldID(nil, entry.path[:i])] {
+			return false
+		}
+	}
+	return true
+}
+
+func readTOMLFields(text string, mod modConfigResources) ([]ConfigField, error) {
+	layout, err := parseTOMLForm(text)
 	if err != nil {
 		return nil, err
 	}
-	fields := make([]ConfigField, 0, len(entries))
-	for _, entry := range entries {
+	fields := make([]ConfigField, 0, len(layout.fields))
+	for _, entry := range layout.fields {
 		fields = append(fields, entry.ConfigField)
+	}
+	for _, entry := range mod.entries {
+		if layout.missing(entry) {
+			field := entry.ConfigField
+			field.Bundled = true
+			fields = append(fields, field)
+		}
 	}
 	return fields, nil
 }
 
-func applyTOMLFields(text string, updates map[string]string) (string, error) {
+func applyTOMLFields(text string, updates map[string]string, mod modConfigResources) (string, error) {
 	if len(updates) == 0 {
 		return text, nil
 	}
-	entries, err := tomlFormFields(text)
+	layout, err := parseTOMLForm(text)
 	if err != nil {
 		return "", err
 	}
+	var additions = make(map[int][]string)
+	ending := preferredLineEnding(text)
+	for _, entry := range mod.entries {
+		value, edited := updates[entry.ID]
+		if !edited || !layout.missing(entry) {
+			continue
+		}
+		literal, err := formatTOMLField(entry, value)
+		if err != nil {
+			return "", fmt.Errorf("%s：%w", entry.Key, err)
+		}
+		i := len(entry.path) - 1
+		for i > 0 {
+			if _, ok := layout.tables[configFieldID(nil, entry.path[:i])]; ok {
+				break
+			}
+			i--
+		}
+		offset := layout.tables[configFieldID(nil, entry.path[:i])]
+		line := strings.Join(entry.labels[i:], ".") + " = " + strings.ReplaceAll(normalizedLines(literal), "\n", ending)
+		additions[offset] = append(additions[offset], line)
+	}
 	var result strings.Builder
 	cursor, matched := 0, 0
-	for _, entry := range entries {
+	// Apply edits against original byte offsets, including additions and replacements.
+	type change struct {
+		start, end int
+		text       string
+	}
+	var changes []change
+	for offset, lines := range additions {
+		insert := strings.Join(lines, ending) + ending
+		if offset > layout.tables[""] && text[offset-1] != '\n' {
+			insert = ending + insert
+		}
+		changes = append(changes, change{offset, offset, insert})
+		matched += len(lines)
+	}
+	for _, entry := range layout.fields {
 		value, exists := updates[entry.ID]
 		if !exists {
 			continue
@@ -71,15 +138,19 @@ func applyTOMLFields(text string, updates map[string]string) (string, error) {
 			return "", fmt.Errorf("%s：%w", key, err)
 		}
 		replacement = strings.ReplaceAll(strings.ReplaceAll(replacement, "\r\n", "\n"), "\n", tomlValueNewline(text, entry))
-		result.WriteString(text[cursor:entry.start])
-		result.WriteString(replacement)
-		cursor = entry.end
+		changes = append(changes, change{entry.start, entry.end, replacement})
 	}
 	if matched != len(updates) {
 		return "", errors.New("表单中的部分配置项已失效，请重新加载")
 	}
-	if cursor == 0 {
+	if len(changes) == 0 {
 		return text, nil
+	}
+	sort.Slice(changes, func(i, j int) bool { return changes[i].start < changes[j].start })
+	for _, edit := range changes {
+		result.WriteString(text[cursor:edit.start])
+		result.WriteString(edit.text)
+		cursor = edit.end
 	}
 	result.WriteString(text[cursor:])
 	output := result.String()
@@ -89,16 +160,21 @@ func applyTOMLFields(text string, updates map[string]string) (string, error) {
 	return output, nil
 }
 
-func tomlFormFields(text string) ([]tomlFormField, error) {
+func parseTOMLForm(text string) (tomlLayout, error) {
 	if err := validateTOMLForm(text); err != nil {
-		return nil, err
+		return tomlLayout{}, err
 	}
 	source := strings.TrimPrefix(text, "\ufeff")
 	bomLength := len(text) - len(source)
 	parser := unstable.Parser{KeepComments: true}
 	parser.Reset([]byte(source))
 
-	var fields []tomlFormField
+	layout := tomlLayout{tables: map[string]int{"": bomLength}, occupied: make(map[string]bool), leaves: make(map[string]bool)}
+	markPath := func(path []string) {
+		for i := 1; i <= len(path); i++ {
+			layout.occupied[configFieldID(nil, path[:i])] = true
+		}
+	}
 	var tablePath, tableLabel []string
 	arrayTables := make(map[string]bool)
 	tableIndex := 0
@@ -106,9 +182,18 @@ func tomlFormFields(text string) ([]tomlFormField, error) {
 		expression := parser.Expression()
 		switch expression.Kind {
 		case unstable.Table, unstable.ArrayTable:
-			tablePath, tableLabel, _, _ = tomlKey(&parser, expression)
+			var end int
+			tablePath, tableLabel, _, end = tomlKey(&parser, expression)
+			markPath(tablePath)
+			id := configFieldID(nil, tablePath)
 			if expression.Kind == unstable.ArrayTable {
-				arrayTables[configFieldID(nil, tablePath)] = true
+				arrayTables[id], layout.leaves[id] = true, true
+			} else {
+				offset := len(source)
+				if n := strings.IndexByte(source[end:], '\n'); n >= 0 {
+					offset = end + n + 1
+				}
+				layout.tables[id] = bomLength + offset
 			}
 			tableIndex++
 		case unstable.KeyValue:
@@ -117,10 +202,13 @@ func tomlFormFields(text string) ([]tomlFormField, error) {
 			value := expression.Value()
 			end, sensitive, err := tomlValueEnd(&parser, source, value, start)
 			if err != nil {
-				return nil, err
+				return tomlLayout{}, err
 			}
 			fieldKind := tomlValueType(value.Kind)
 			id := configFieldID(tablePath, keys)
+			path := append(append([]string{}, tablePath...), keys...)
+			markPath(path)
+			layout.leaves[id] = true
 			if tomlInArrayTable(tablePath, arrayTables) {
 				id = "@" + strconv.Itoa(tableIndex) + id
 				sensitive = true
@@ -133,16 +221,17 @@ func tomlFormFields(text string) ([]tomlFormField, error) {
 				display = string(value.Data)
 			}
 			section := strings.Join(append(append([]string(nil), tableLabel...), labels[:len(labels)-1]...), ".")
-			fields = append(fields, tomlFormField{
+			layout.fields = append(layout.fields, tomlFormField{
 				ConfigField: ConfigField{
 					ID: id, Key: keys[len(keys)-1], Section: section, Type: fieldKind,
 					Value: display, Description: tomlDescription(source, keyStart),
 				},
 				start: start + bomLength, end: end + bomLength, kind: value.Kind,
+				path: path, labels: append(append([]string{}, tableLabel...), labels...),
 			})
 		}
 	}
-	return fields, parser.Error()
+	return layout, parser.Error()
 }
 
 func validateTOMLForm(text string) error {

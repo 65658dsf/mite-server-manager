@@ -202,6 +202,13 @@
     overflow-wrap: anywhere;
 }
 
+.config-bundled {
+    margin-inline-start: .5em;
+    color: var(--muted);
+    font-size: .7rem;
+    font-weight: 400;
+}
+
 .config-field-description {
     color: var(--muted);
     font-size: .76rem;

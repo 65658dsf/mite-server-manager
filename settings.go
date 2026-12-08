@@ -33,14 +33,15 @@ var (
 )
 
 type ConfigResult struct {
-	Kind       string            `json:"kind"`
-	Path       string            `json:"path"`
-	Text       string            `json:"text"`
-	Exists     bool              `json:"exists"`
-	Revision   string            `json:"revision"`
-	Properties map[string]string `json:"properties"`
-	Fields     []ConfigField     `json:"fields"`
-	FormIssue  string            `json:"formIssue,omitempty"`
+	Kind       string                       `json:"kind"`
+	Path       string                       `json:"path"`
+	Text       string                       `json:"text"`
+	Exists     bool                         `json:"exists"`
+	Revision   string                       `json:"revision"`
+	Properties map[string]string            `json:"properties"`
+	Fields     []ConfigField                `json:"fields"`
+	FormIssue  string                       `json:"formIssue,omitempty"`
+	Labels     map[string]map[string]string `json:"labels,omitempty"`
 }
 
 func configPath(kind string) (string, error) {
@@ -80,11 +81,11 @@ func readConfig(directory, kind string) (ConfigResult, error) {
 	if err != nil {
 		return ConfigResult{}, err
 	}
-	return configResult(doc, kind, filepath.Join(absolute, path)), nil
+	return configResult(doc, kind, filepath.Join(absolute, path), loadModConfigResources(root, kind)), nil
 }
 
 func saveConfig(directory, kind, content, revision string) (ConfigResult, error) {
-	return updateConfig(directory, kind, revision, func(doc settingsFile) (string, error) {
+	return updateConfig(directory, kind, revision, func(doc settingsFile, _ modConfigResources) (string, error) {
 		if isLegacyConfigKind(kind) {
 			if _, err := legacyConfigFields(kind, content); err != nil {
 				return "", err
@@ -95,7 +96,7 @@ func saveConfig(directory, kind, content, revision string) (ConfigResult, error)
 }
 
 func saveProperties(directory string, updates map[string]string, revision string) (ConfigResult, error) {
-	return updateConfig(directory, "server", revision, func(doc settingsFile) (string, error) {
+	return updateConfig(directory, "server", revision, func(doc settingsFile, _ modConfigResources) (string, error) {
 		return alignConfigLineEndings(mergeProperties(doc.text, updates), doc.text), nil
 	})
 }
@@ -104,8 +105,8 @@ func saveTOML(directory, kind string, updates map[string]string, revision string
 	if kind != "mite" && kind != "ite" {
 		return ConfigResult{}, errors.New("请选择 MITE 本体或 ITE 扩展配置")
 	}
-	return updateConfig(directory, kind, revision, func(doc settingsFile) (string, error) {
-		return applyTOMLFields(doc.text, updates)
+	return updateConfig(directory, kind, revision, func(doc settingsFile, mod modConfigResources) (string, error) {
+		return applyTOMLFields(doc.text, updates, mod)
 	})
 }
 
@@ -145,7 +146,7 @@ func withHardServerDifficulty(text, difficulty string) string {
 	return alignConfigLineEndings(mergeProperties(text, map[string]string{"difficulty": difficulty}), text)
 }
 
-func updateConfig(directory, kind, revision string, edit func(settingsFile) (string, error)) (ConfigResult, error) {
+func updateConfig(directory, kind, revision string, edit func(settingsFile, modConfigResources) (string, error)) (ConfigResult, error) {
 	path, err := configPath(kind)
 	if err != nil {
 		return ConfigResult{}, err
@@ -166,40 +167,49 @@ func updateConfig(directory, kind, revision string, edit func(settingsFile) (str
 	if err != nil {
 		return ConfigResult{}, err
 	}
-	if doc.revision != revision {
+	mod := loadModConfigResources(root, kind)
+	if mod.revision(doc.revision) != revision {
 		return ConfigResult{}, errConfigConflict
 	}
-	if kind != "server" && !doc.exists {
+	if kind != "server" && !doc.exists && len(mod.entries) == 0 {
 		return ConfigResult{}, errors.New("此配置将在服务端首次成功启动后生成")
 	}
-	text, err := edit(doc)
+	text, err := edit(doc, mod)
 	if err != nil {
 		return ConfigResult{}, err
 	}
 	if kind == "server" {
 		text = withHardServerDifficulty(text, serverHardDifficulty(directory))
 	}
+	if len(mod.entries) > 0 && !doc.exists {
+		if text == "" {
+			return configResult(doc, kind, filepath.Join(absolute, path), mod), nil
+		}
+		if err := root.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			return ConfigResult{}, err
+		}
+	}
 	doc, err = writeSettingsFile(root, path, doc, text)
 	if err != nil {
 		return ConfigResult{}, err
 	}
-	return configResult(doc, kind, filepath.Join(absolute, path)), nil
+	return configResult(doc, kind, filepath.Join(absolute, path), mod), nil
 }
 
-func configResult(doc settingsFile, kind, absolutePath string) ConfigResult {
+func configResult(doc settingsFile, kind, absolutePath string, mod modConfigResources) ConfigResult {
 	result := ConfigResult{
 		Kind: kind, Path: absolutePath, Text: doc.text, Exists: doc.exists,
-		Revision: doc.revision, Properties: make(map[string]string), Fields: []ConfigField{},
+		Revision: mod.revision(doc.revision), Labels: mod.labels, Properties: make(map[string]string), Fields: []ConfigField{},
 	}
 	if kind == "server" {
 		result.Properties = readProperties(doc.text)
-	} else if doc.exists {
+	} else if doc.exists || len(mod.entries) > 0 {
 		var fields []ConfigField
 		var err error
 		if isLegacyConfigKind(kind) {
 			fields, err = readLegacyConfigFields(kind, doc.text)
 		} else {
-			fields, err = readTOMLFields(doc.text)
+			fields, err = readTOMLFields(doc.text, mod)
 		}
 		if err != nil {
 			result.FormIssue = "无法生成配置表单。请切换到原文查看。 " + err.Error()

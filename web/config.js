@@ -1,5 +1,5 @@
 // Author: NingMeng123
-import { configLabel, sectionLabel } from "./config-labels.js";
+import { configLabel, sectionLabel, modFieldText } from "./config-labels.js";
 
 const serverView = { kind: "server", title: ["服务器设置", "Server settings"], path: "server.properties" };
 const modernViews = [
@@ -181,21 +181,21 @@ function groupedServerFields(properties, language, legacy) {
     return groups;
 }
 
-function groupedTOMLFields(kind, fields, language) {
+function groupedTOMLFields(kind, fields, language, labels) {
     const groups = new Map();
     for (const field of fields) {
         const key = field.section || "";
         if (!groups.has(key)) {
-            const title = sectionLabel(kind, key, language);
-            const alias = sectionLabel(kind, key, otherLanguage(language));
+            const title = sectionLabel(kind, key, language, labels?.[language]);
+            const alias = sectionLabel(kind, key, otherLanguage(language), labels?.[otherLanguage(language)]);
             const custom = title === key && alias === key && !/\p{Script=Han}/u.test(key);
             groups.set(key, { key, alias, title: custom ? localized(customGroup, language) : title,
                 custom, fields: [] });
         }
-        const path = key ? key + "." + field.key : field.key;
+        const alternate = modFieldText(kind, field, otherLanguage(language), labels);
         groups.get(key).fields.push({ ...field, value: String(field.value ?? ""),
-            label: translatedField(kind, field.key, path, language),
-            alias: translatedField(kind, field.key, path, otherLanguage(language)) });
+            ...modFieldText(kind, field, language, labels), alias: alternate.label,
+            alternateDescription: alternate.description, fileComment: field.description });
     }
     return [...groups.values()];
 }
@@ -238,11 +238,12 @@ function refreshGroups(state, language, legacy) {
     if (!snapshot) return;
     if (state.kind === "server") state.groups = groupedServerFields(snapshot.properties, language, legacy);
     else if (legacy) state.groups = groupedLegacyFields(snapshot.fields || [], language);
-    else state.groups = groupedTOMLFields(state.kind, snapshot.fields || [], language);
+    else state.groups = groupedTOMLFields(state.kind, snapshot.fields || [], language, snapshot.labels);
 }
 
 function adopt(state, snapshot, language, legacy) {
     state.document = { ...snapshot, text: (snapshot.text || "").replace(/\r\n?/g, "\n") };
+    if (!snapshot.exists && state.kind !== "server") state.mode = "form";
     state.text = state.document.text;
     refreshGroups(state, language, legacy);
     state.updates.clear();
@@ -348,7 +349,7 @@ export function mountConfig(container, api) {
     }
 
     function contentAvailable(state) {
-        return state.document && (state.document.exists || state.kind === "server");
+        return state.document && (state.document.exists || state.kind === "server" || state.document.fields?.length > 0);
     }
 
     function canEdit(state) {
@@ -384,6 +385,7 @@ export function mountConfig(container, api) {
         formButton.title = formButton.textContent;
         rawButton.title = rawButton.textContent;
         formButton.disabled = rawButton.disabled = !contentAvailable(state);
+        if (state.kind !== "server" && !state.document?.exists) rawButton.disabled = true;
         fileName.textContent = state.document?.path || current.path;
         fileName.title = fileName.textContent;
 
@@ -401,6 +403,8 @@ export function mountConfig(container, api) {
         else if (dirty(state)) status.textContent = t("有未保存的修改", "Unsaved changes");
         else if (current.kind === "server" && state.document && !state.document.exists)
             status.textContent = t("保存后会创建 server.properties。", "Saving creates server.properties.");
+        else if (contentAvailable(state) && !state.document.exists)
+            status.textContent = t("当前显示模组内置默认值。保存后会创建配置文件。", "Showing defaults from the mod JAR. Saving creates the configuration file.");
         else if (state.document?.exists) status.textContent = t("更改将在下次启动时生效。", "Changes take effect on the next start.");
         else status.textContent = "";
 
@@ -439,17 +443,26 @@ export function mountConfig(container, api) {
         const row = element("label", "config-field");
         const title = element("span", "config-field-label", field.label);
         const itf = state.kind === "legacy-itf";
-        const comment = itf ? field.description?.trim() : "";
+        const modern = state.kind === "mite" || state.kind === "ite";
+        const comment = itf || modern ? field.description?.trim() : "";
         const showComment = comment && comment !== field.label;
         const detail = showComment ? element("span", "config-field-description", comment)
             : element("code", "config-field-key", field.key);
         if (!showComment && field.label !== localized(customSetting, language)) detail.setAttribute("aria-hidden", "true");
         if (!showComment && field.description) title.title = field.description;
+        if (modern) {
+            title.title = [field.section, field.key].filter(Boolean).join(".");
+            if (showComment) detail.title = field.fileComment || comment;
+        }
+        if (field.bundled) {
+            title.append(element("small", "config-bundled", t("JAR 默认", "JAR default")));
+        }
         if (legacy && state.kind !== "server" && field.range)
             detail.textContent += " · " + field.range.join("–");
         row.append(title);
         if (showComment || !itf || field.key !== field.label || field.range || field.type === "raw") row.append(detail);
-        row.dataset.search = [field.label, field.alias, field.key, field.id, group.key, group.title, group.alias, field.description]
+        row.dataset.search = [field.label, field.alias, field.key, field.id, group.key, group.title, group.alias,
+            field.description, field.alternateDescription, field.fileComment, [group.key, field.key].filter(Boolean).join(".")]
             .join(" ").toLocaleLowerCase();
         row.dataset.field = field.id;
         if (state.kind === "server" && field.id === "difficulty") {

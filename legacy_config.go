@@ -34,7 +34,7 @@ func (a *App) SaveLegacyConfig(kind string, updates map[string]string, revision 
 		return ConfigResult{}, err
 	}
 	defer unlock()
-	return updateConfig(directory, kind, revision, func(doc settingsFile) (string, error) {
+	return updateConfig(directory, kind, revision, func(doc settingsFile, _ modConfigResources) (string, error) {
 		return applyLegacyConfigFields(kind, doc.text, updates)
 	})
 }

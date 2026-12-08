@@ -75,6 +75,9 @@ const serverLabels = {
 
 const miteLabels = {
     "ai_load_reduction": "降低 AI 计算负载",
+    "monsters.armor_dates_migrated": "旧版护甲日期迁移标记",
+    "combat.better_combat_balance_migrated": "旧版战斗平衡迁移标记",
+    "gravel_drops.rates": "沙砾掉落率",
     "async_pathfinding": "异步寻路",
     "base_cap": "普通日期怪物上限",
     "better_combat_mobs": "开启怪物更好战斗兼容",
@@ -406,6 +409,9 @@ const englishServerLabels = {
 };
 
 const englishMiteLabels = {
+    "monsters.armor_dates_migrated": "Legacy armor date migration flag",
+    "combat.better_combat_balance_migrated": "Legacy combat balance migration flag",
+    "gravel_drops.rates": "Gravel drop rates",
     "ai_load_reduction": "Reduce AI computation load",
     "async_pathfinding": "Asynchronous pathfinding",
     "base_cap": "Ordinary monster cap",
@@ -708,14 +714,71 @@ export function configLabel(kind, key, language = "zh-CN") {
     return mineral ? mineral + " · " + localization.oreMultiplier : key;
 }
 
-export function sectionLabel(kind, section, language = "zh-CN") {
+export function sectionLabel(kind, section, language = "zh-CN", labels) {
     const localization = localizations[language === "en" ? "en" : "zh-CN"];
     if (!section) return localization.general;
     const vocabulary = lookup(localization.sections, kind);
     if (!vocabulary) return section;
     const parts = pathParts(section);
+    const exact = lookup(labels, "category." + parts.join("."));
+    if (exact) return exact;
     const generation = kind === "mite" && parts[0].endsWith("_generation");
     const translated = parts.map((part, index) =>
-        lookup(vocabulary, part) ?? (generation && index === 1 ? mineralLabel(part, localization) : undefined) ?? part);
+        lookup(labels, "category." + part) ?? (kind === "mite" && index === 0 ? lookup(labels, part) : undefined)
+        ?? (generation && index === 1 ? lookup(labels, "ore." + part) ?? mineralLabel(part, localization) : undefined)
+        ?? lookup(vocabulary, part) ?? part);
     return parts.some((part, index) => part !== translated[index]) ? translated.join(" / ") : section;
+}
+
+// These ConfigSpec entries explicitly set a different translation key. Other
+// options, including newly introduced ones, use the full path or the leaf key.
+const miteTranslationKeys = {
+    "monsters.armor_progression": "monster_armor",
+    "monster_spawning.rates": "natural_spawn_rates",
+    "monster_spawning.weights": "natural_spawn_weights",
+    "gravel_drops.rates": "gravel_drops",
+    "enchantments.disabled": "disabled_enchantments",
+    "enchantments.max_levels": "enchantment_max_levels",
+    "enchantments.chance_percent": "enchantment_chances",
+};
+
+export function modFieldText(kind, field, language, catalogs) {
+    const dict = lookup(catalogs, language);
+    const parts = field.id.split("/").slice(1).map(key => key.replaceAll("~1", "/").replaceAll("~0", "~"));
+    const path = parts.join(".");
+    const section = parts[0];
+    const leaf = field.key;
+    const keys = [path];
+    let mineral, deep = false;
+    if (kind === "mite") {
+        keys.push(lookup(miteTranslationKeys, path));
+        if (section === "monster_spawning") keys.push("spawning_rules." + leaf);
+        if (section?.endsWith("_generation")) {
+            keys.push(lookup({ candidates: "ore_candidates", chance_percent: "ore_chance", height_range: "ore_height_range",
+                deepslate_height_range: "ore_height_range" }, leaf));
+            deep = leaf === "deepslate_height_range";
+        }
+        if (section?.endsWith("_ores")) {
+            deep = leaf.startsWith("deepslate_");
+            const name = deep ? leaf.slice(10) : leaf;
+            mineral = lookup(dict, "ore." + name) ?? mineralLabel(name, localizations[language]);
+            if (mineral) keys.push(deep ? "ore_deepslate_multiplier" : "ore_multiplier");
+        }
+    }
+    keys.push(leaf);
+    const translated = suffix => {
+        for (const key of keys) {
+            const value = key && lookup(dict, key + suffix);
+            if (value && !/%(?:\d+\$)?[sd]/.test(value)) return value.replaceAll("%%", "%");
+        }
+    };
+    let label = translated("");
+    if (mineral && label && !lookup(dict, path)) label = mineral + " · " + label;
+    if (deep && leaf === "deepslate_height_range" && label && !lookup(dict, path))
+        label = (language === "en" ? "Deepslate · " : "深层矿石 · ") + label;
+    if (!label) {
+        const fallback = configLabel(kind, path, language);
+        label = fallback !== path ? fallback : leaf;
+    }
+    return { label, description: translated(".tooltip") || field.description || "" };
 }

@@ -324,6 +324,10 @@ func readMiteJarModIDs(root *os.Root, path string) []string {
 	if err != nil {
 		return nil
 	}
+	return miteJarModIDs(jar)
+}
+
+func miteJarModIDs(jar *zip.Reader) []string {
 	var result []string
 	for _, entry := range jar.File {
 		switch entry.Name {
