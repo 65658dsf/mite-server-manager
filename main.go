@@ -16,6 +16,10 @@ import (
 var files embed.FS
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Println("v" + managerVersion)
+		return
+	}
 	assets, err := fs.Sub(files, "web")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -28,6 +32,7 @@ func main() {
 		AssetServer:      &assetserver.Options{Assets: assets},
 		OnStartup:        app.startup,
 		OnBeforeClose:    app.beforeClose,
+		OnShutdown:       app.shutdown,
 		Bind:             []interface{}{app},
 		Windows:          &windows.Options{Theme: windows.Dark},
 	})

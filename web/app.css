@@ -59,6 +59,12 @@ h1,h2,p { margin:0 }
 .sidebar-footer { margin-top:auto; padding:12px 8px 0; border-top:1px solid var(--border); display:grid; gap:4px }
 .sidebar-footer strong { font-size:12px; font-weight:620; line-height:1.25; display:block }
 .sidebar-footer a { color:var(--accent); text-underline-offset:2px }
+.manager-update { display:grid; gap:3px; position:relative; margin:0 -5px 10px; padding:8px 9px; border:1px solid var(--border); border-radius:8px; background:#1a2520; color:var(--quiet); text-align:left; font-size:12px }
+.manager-update::after { content:"›"; position:absolute; right:9px; top:50%; transform:translateY(-50%); font-size:17px; color:var(--muted) }
+.manager-update:hover,.manager-update[data-available="true"] { border-color:#506a48; background:#213228 }
+.manager-version { color:var(--muted); font-size:11px }
+#manager-action { font-weight:620 }
+.manager-update[data-available="true"] #manager-action { color:var(--accent) }
 
 .workspace { min-width:0; min-height:0; display:flex; flex-direction:column; overflow:hidden }
 .top-bar { border-bottom:1px solid #24332b; min-height:76px; padding:0 27px; display:flex; align-items:center; justify-content:space-between; gap:16px; background:#121916 }
@@ -243,6 +249,12 @@ h1,h2,p { margin:0 }
 .update-progress-panel .pack-target { margin-bottom:0 }
 #update-backup-path { user-select:all }
 #recheck-server-pack { margin-right:auto }
+.manager-sources { display:flex; align-items:center; gap:8px; padding:11px 0; margin:8px 0; border-block:1px solid var(--border); font-size:13px }
+.manager-sources label,#manager-releases { margin-right:auto }
+#manager-source { height:30px; padding:0 7px }
+#manager-progress { width:100% }
+#manager-path { font-size:12px; overflow-wrap:anywhere; user-select:all }
+#manager-status:not([data-error="true"]) { color:var(--quiet); font-size:13px }
 .toast-holder { position:fixed; right:20px; bottom:18px; z-index:10; display:grid; gap:6px; width:min(370px,85vw); pointer-events:none }
 .toast { background:#22372a; border:1px solid #466952; border-left:3px solid var(--accent); padding:10px 13px; border-radius:8px; box-shadow:0 8px 30px #0b0f0c73; overflow-wrap:anywhere }
 .toast[data-tone="error"] { border-color:#7d5146; border-left-color:var(--danger); background:#392722 }

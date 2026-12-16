@@ -1,0 +1,40 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Test
+        run: |
+          go test ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go vet ./...
+      - name: Install Wails
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.15.0
+      - name: Build Windows x64
+        run: |
+          ./build.ps1 -Version "$env:GITHUB_REF_NAME"
+          $hash = (Get-FileHash -Algorithm SHA256 dist/MITE-Server-Manager.exe).Hash.ToLowerInvariant()
+          "$hash  MITE-Server-Manager.exe" | Set-Content -Encoding ascii dist/MITE-Server-Manager.exe.sha256
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" dist/MITE-Server-Manager.exe dist/MITE-Server-Manager.exe.sha256 `
+            --verify-tag --title "MITE 服务端管理器 $env:GITHUB_REF_NAME" --notes-from-tag

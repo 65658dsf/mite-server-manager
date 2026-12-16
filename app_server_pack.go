@@ -151,7 +151,7 @@ func (a *App) ListServerPacks() ([]ServerPackRelease, error) {
 func (a *App) loadPackVersions() (packCatalog, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	catalog, err := readPackCatalog(ctx, &http.Client{Timeout: 8 * time.Second}, mainlandPackNetwork())
+	catalog, err := readPackCatalog(ctx, &http.Client{Timeout: 8 * time.Second}, mainlandNetwork())
 	releases := catalog.releases
 	byID := make(map[int]ServerPackRelease, len(releases))
 	filtered := make([]ServerPackRelease, 0, len(releases))
@@ -296,9 +296,9 @@ func (a *App) withDownloadedPack(ctx context.Context, root string, release Serve
 		a.mu.Unlock()
 	}
 
-	client := packDownloadClient()
+	client := releaseDownloadClient()
 	defer client.CloseIdleConnections()
-	if err := downloadMiteServerPack(ctx, client, mainlandPackNetwork(), release, archive, report); err != nil {
+	if err := downloadMiteServerPack(ctx, client, mainlandNetwork(), release, archive, report); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {

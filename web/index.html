@@ -21,6 +21,10 @@
         <button class="nav-button" data-page="runtime"><span class="nav-icon tune-icon" aria-hidden="true"></span><span data-en="Launch settings">启动设置</span></button>
       </nav>
       <div class="sidebar-footer">
+        <button class="manager-update" type="button" id="manager-update" aria-haspopup="dialog" aria-controls="manager-dialog" hidden>
+          <span class="manager-version"><span data-en="Manager">管理器</span> <span id="manager-version"></span></span>
+          <span id="manager-action"></span>
+        </button>
         <strong><span data-en="Author:">作者：</span> NingMeng123</strong>
         <small><span data-en="Homepage:">主页：</span> <a id="author-homepage" href="https://github.com/65658dsf/" target="_blank" rel="noopener noreferrer">GitHub</a></small>
       </div>
@@ -208,6 +212,36 @@
       <button class="btn stop-button" type="button" id="cancel-server-pack-update" data-en="Cancel update" hidden>取消更新</button>
       <button class="btn" type="button" id="refresh-updated-runtime" data-en="Reload server settings" hidden>重新载入服务端</button>
       <button class="btn primary" type="button" id="begin-server-pack-update" data-en="Back up and update" disabled>备份并更新</button>
+    </div>
+  </dialog>
+  <dialog id="manager-dialog" class="dialog pack-dialog update-dialog" aria-labelledby="manager-title">
+    <h2 id="manager-title" data-en="Manager updates">管理器更新</h2>
+    <p class="update-versions" id="manager-versions"></p>
+    <div class="manager-sources">
+      <label for="manager-source" data-en="Check and download via">检测与下载线路</label>
+      <select class="top-button" id="manager-source">
+        <option value="auto" data-en="Automatic">自动选择</option>
+        <option value="github" data-en="GitHub first">GitHub 优先</option>
+        <option value="mirror" data-en="Mirrors first">镜像优先</option>
+      </select>
+      <button class="btn compact" type="button" id="manager-recheck" data-en="Check again">重新检查</button>
+    </div>
+    <p class="pack-dialog-status" id="manager-status" role="status"></p>
+    <section id="manager-notes" hidden>
+      <h3 data-en="Release notes">更新说明</h3>
+      <pre class="pack-changelog-text" id="manager-notes-text" tabindex="0"></pre>
+    </section>
+    <div class="update-progress-panel" id="manager-transfer" hidden>
+      <p id="manager-transfer-status" class="pack-dialog-status" role="status"></p>
+      <progress class="pack-progress" id="manager-progress" aria-label="管理器下载进度" data-en-aria-label="Manager download progress" hidden></progress>
+      <code id="manager-path"></code>
+    </div>
+    <p class="pack-dialog-status" id="manager-hint"></p>
+    <div class="dialog-actions pack-dialog-actions">
+      <button class="btn quiet compact" type="button" id="manager-releases">GitHub Releases ↗</button>
+      <button class="btn" type="button" id="manager-close" data-en="Close" autofocus>关闭</button>
+      <button class="btn stop-button" type="button" id="manager-cancel" data-en="Cancel download" hidden>取消下载</button>
+      <button class="btn primary" type="button" id="manager-download" data-en="Download update" hidden>下载新版</button>
     </div>
   </dialog>
   <dialog id="confirm-dialog" class="dialog">

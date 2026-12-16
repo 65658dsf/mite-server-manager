@@ -23,7 +23,7 @@ func compareServerPackVersions(a, b string) int {
 	}
 	aBase, aSuffix, _ := strings.Cut(a, "-")
 	bBase, bSuffix, _ := strings.Cut(b, "-")
-	if order := compareServerPackVersionNumbers(strings.Split(aBase, "."), strings.Split(bBase, ".")); order != 0 {
+	if order := compareVersionNumbers(strings.Split(aBase, "."), strings.Split(bBase, ".")); order != 0 {
 		return order
 	}
 
@@ -35,7 +35,7 @@ func compareServerPackVersions(a, b string) int {
 	if order := cmp.Compare(aRank, bRank); order != 0 {
 		return order
 	}
-	return compareServerPackVersionNumbers(aRevision, bRevision)
+	return compareVersionNumbers(aRevision, bRevision)
 }
 
 func parseServerPackSuffix(suffix string) (rank int, parts []string, known bool) {
@@ -50,7 +50,7 @@ func parseServerPackSuffix(suffix string) (rank int, parts []string, known bool)
 	return serverPackSuffixRank[match[1]], parts, true
 }
 
-func compareServerPackVersionNumbers(a, b []string) int {
+func compareVersionNumbers(a, b []string) int {
 	for i := range max(len(a), len(b)) {
 		var left, right string
 		if i < len(a) {

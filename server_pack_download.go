@@ -7,7 +7,6 @@ import (
 	"crypto/sha1" // CurseForge exposes SHA-1 for files that publish a checksum.
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -103,14 +102,14 @@ func listPackSource(ctx context.Context, client *http.Client, mirror bool) ([]Se
 	if mirror {
 		base, host = mirrorFilesAPI, packMirrorHost
 	}
-	api := curseForgeClient(client, host)
+	api := releaseClient(client, host)
 	var parents []curseForgeSiteFile
 	var firstErr error
 	for page := range maxPages {
 		index := page * pageSize
 		endpoint := fmt.Sprintf("%s?index=%d&pageSize=%d", base, index, pageSize)
 		var files curseForgeSiteFiles
-		if err := requestCurseForgeJSON(ctx, api, endpoint, &files); err != nil {
+		if err := requestReleaseJSON(ctx, api, endpoint, &files); err != nil {
 			if page == 0 {
 				return nil, err
 			}
@@ -197,7 +196,7 @@ func (file curseForgeSiteFile) published() bool {
 
 func curseForgeAdditionalPacks(ctx context.Context, client *http.Client, parent curseForgeSiteFile) ([]ServerPackRelease, error) {
 	var files curseForgeSiteFiles
-	if err := requestCurseForgeJSON(ctx, client, fmt.Sprintf("%s/%d/additional-files", curseForgeFilesPath, parent.ID), &files); err != nil {
+	if err := requestReleaseJSON(ctx, client, fmt.Sprintf("%s/%d/additional-files", curseForgeFilesPath, parent.ID), &files); err != nil {
 		return nil, err
 	}
 	return matchAdditionalPacks(parent, files.Data), nil
@@ -237,7 +236,7 @@ func getPackChangelogSource(ctx context.Context, client *http.Client, clientID i
 			Data *string `json:"data"`
 		}
 		endpoint := fmt.Sprintf("%s/%d/changelog", mirrorFilesAPI, clientID)
-		if err := requestCurseForgeJSON(ctx, curseForgeClient(client, packMirrorHost), endpoint, &result); err != nil {
+		if err := requestReleaseJSON(ctx, releaseClient(client, packMirrorHost), endpoint, &result); err != nil {
 			return "", err
 		}
 		if result.Data == nil {
@@ -248,9 +247,9 @@ func getPackChangelogSource(ctx context.Context, client *http.Client, clientID i
 	var response struct {
 		Body *string `json:"changelogBody"`
 	}
-	client = curseForgeClient(client, curseForgeSiteHost)
+	client = releaseClient(client, curseForgeSiteHost)
 	endpoint := fmt.Sprintf("%s/%d/change-log", curseForgeFilesPath, clientID)
-	if err := requestCurseForgeJSON(ctx, client, endpoint, &response); err != nil {
+	if err := requestReleaseJSON(ctx, client, endpoint, &response); err != nil {
 		return "", err
 	}
 	if response.Body == nil {
@@ -334,7 +333,7 @@ func downloadPackSource(ctx context.Context, client *http.Client, mirror bool, r
 		return err
 	}
 	request.Header.Set("Accept", "application/zip")
-	request.Header.Set("User-Agent", packUserAgent)
+	request.Header.Set("User-Agent", releaseUserAgent)
 	response, err := client.Do(request)
 	if err != nil {
 		return err
@@ -354,7 +353,7 @@ func downloadPackSource(ctx context.Context, client *http.Client, mirror bool, r
 	defer os.Remove(file.Name())
 	defer file.Close()
 	hash1, hash256 := sha1.New(), sha256.New()
-	progress := &packProgressWriter{writer: io.MultiWriter(file, hash1, hash256), total: release.FileLength, report: report}
+	progress := &downloadProgressWriter{writer: io.MultiWriter(file, hash1, hash256), total: release.FileLength, report: report}
 	progress.notify("downloading")
 	length, err := io.CopyBuffer(progress, io.LimitReader(response.Body, release.FileLength+1), make([]byte, 128<<10))
 	if err != nil {
@@ -387,70 +386,4 @@ func downloadPackSource(ctx context.Context, client *http.Client, mirror bool, r
 		return err
 	}
 	return os.Rename(file.Name(), destination)
-}
-
-type packProgressWriter struct {
-	writer          io.Writer
-	received, total int64
-	report          func(string, int64, int64)
-}
-
-func (writer *packProgressWriter) Write(data []byte) (int, error) {
-	count, err := writer.writer.Write(data)
-	writer.received += int64(count)
-	writer.notify("downloading")
-	return count, err
-}
-
-func (writer *packProgressWriter) notify(phase string) {
-	if writer.report != nil {
-		writer.report(phase, min(writer.received, writer.total), writer.total)
-	}
-}
-
-func curseForgeClient(client *http.Client, hosts ...string) *http.Client {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	restricted := *client
-	restricted.CheckRedirect = func(request *http.Request, previous []*http.Request) error {
-		if request.URL.Scheme != "https" || !slices.Contains(hosts, strings.ToLower(request.URL.Host)) ||
-			request.URL.User != nil || len(previous) >= 4 {
-			return errors.New("CurseForge redirected to an unexpected destination")
-		}
-		if client.CheckRedirect != nil {
-			return client.CheckRedirect(request, previous)
-		}
-		return nil
-	}
-	return &restricted
-}
-
-func requestCurseForgeJSON(ctx context.Context, client *http.Client, endpoint string, output any) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return err
-	}
-	request.Header.Set("Accept", "application/json")
-	request.Header.Set("User-Agent", packUserAgent)
-	response, err := client.Do(request)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return packHTTPStatus(response.StatusCode)
-	}
-	const maxResponseSize = 2 << 20
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseSize+1))
-	if err != nil {
-		return err
-	}
-	if len(body) > maxResponseSize {
-		return errors.New("CurseForge returned too much metadata")
-	}
-	if err := json.Unmarshal(body, output); err != nil {
-		return fmt.Errorf("invalid CurseForge metadata: %w", err)
-	}
-	return nil
 }

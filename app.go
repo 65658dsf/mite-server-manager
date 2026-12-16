@@ -29,6 +29,7 @@ type Preferences struct {
 }
 
 type RuntimeSettings struct {
+	ManagerVersion string             `json:"managerVersion"`
 	Directory      string             `json:"directory"`
 	DownloadTarget string             `json:"downloadTarget"`
 	PackVersion    string             `json:"packVersion"`
@@ -58,6 +59,10 @@ type App struct {
 	checkedPackUpdate  *checkedServerPackUpdate
 	cancelServerPack   context.CancelFunc
 	serverPackDone     chan struct{}
+	checkedManager     *ManagerUpdate
+	managerChecking    bool
+	cancelManager      context.CancelFunc
+	managerDone        chan struct{}
 	session            *Session
 	closing            atomic.Bool
 	discard            atomic.Bool
@@ -250,7 +255,8 @@ func (a *App) runtimeSettings() RuntimeSettings {
 	directory := a.directory
 	major := serverJavaMajor(directory)
 	result := RuntimeSettings{
-		Directory: directory, MinMiB: 2048, MaxMiB: 6144,
+		ManagerVersion: managerVersion,
+		Directory:      directory, MinMiB: 2048, MaxMiB: 6144,
 		Language: a.preferences.Language, JavaScan: a.cachedJavaScan(major), DownloadTarget: a.downloadTarget,
 		JavaMajor: major,
 	}

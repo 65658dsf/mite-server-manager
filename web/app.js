@@ -1,4 +1,5 @@
 import { mountConfig } from './config.js';
+import { mountManagerUpdate } from './manager-update.js';
 
 const byId = id => document.getElementById(id);
 const pageButtons = [...document.querySelectorAll('[data-page]')];
@@ -30,6 +31,7 @@ const translations = ['textContent', 'placeholder', 'aria-label', 'title'].flatM
 });
 
 let api;
+let managerUpdate;
 let config;
 let settings;
 let lastLogId = 0;
@@ -89,6 +91,7 @@ function applyLanguage(value) {
   const selectedPage = pageButtons.find(button => button.hasAttribute('aria-current'));
   showPage(selectedPage?.dataset.page ?? 'console');
   config?.setLanguage?.();
+  managerUpdate?.render();
   updateDirectoryText();
   renderJavaScan();
   renderPackDialog();
@@ -1137,6 +1140,9 @@ async function initialize() {
     const initial = await api.GetRuntime();
     applyLanguage(initial.language);
     applySettings(initial, false, scanRevision);
+    if (initial.managerVersion && api.CheckManagerUpdate) {
+      managerUpdate = mountManagerUpdate(api, initial.managerVersion, t, packFormatSize, errorMessage);
+    }
     poll();
   } catch (error) {
     toast(errorMessage(error), 'error');

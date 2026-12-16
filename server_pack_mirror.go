@@ -6,30 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
 const (
 	packMirrorHost = "mod.mcimirror.top"
 	mirrorFilesAPI = "https://" + packMirrorHost + "/curseforge/v1/mods/1807086/files"
-	packUserAgent  = "MITE-Server-Manager (+https://github.com/65658dsf/mite-server-manager)"
 )
-
-var mainlandPackNetwork = sync.OnceValue(func() bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	return installerCountry(ctx, http.DefaultClient, installerGeoURL) == "CN"
-})
-
-type packHTTPStatus int
-
-func (s packHTTPStatus) Error() string { return fmt.Sprintf("HTTP %d", s) }
 
 func packSourceName(mirror bool) string {
 	if mirror {
@@ -50,9 +36,9 @@ func packFileEndpoint(client *http.Client, mirror bool, id int, name string) (*h
 	host := curseForgeFileHost
 	if mirror {
 		host = packMirrorHost
-		client = curseForgeClient(client, host, curseForgeFileHost, "edge.forgecdn.net")
+		client = releaseClient(client, host, curseForgeFileHost, "edge.forgecdn.net")
 	} else {
-		client = curseForgeClient(client, host)
+		client = releaseClient(client, host)
 	}
 	return client, fmt.Sprintf("https://%s/files/%d/%d/%s", host, id/1000, id%1000, name)
 }
@@ -74,7 +60,7 @@ func mirrorAdditionalPacks(ctx context.Context, client *http.Client, parent curs
 			Data curseForgeSiteFile `json:"data"`
 		}
 		url := fmt.Sprintf("%s/%d", mirrorFilesAPI, id)
-		err := requestCurseForgeJSON(ctx, curseForgeClient(client, packMirrorHost), url, &detail)
+		err := requestReleaseJSON(ctx, releaseClient(client, packMirrorHost), url, &detail)
 		if err == nil {
 			file := detail.Data.fromMirror()
 			if file.ParentProjectFileID == 0 && file.IsServerPack && id == parent.ServerPackFileID {
@@ -85,7 +71,7 @@ func mirrorAdditionalPacks(ctx context.Context, client *http.Client, parent curs
 			}
 			continue
 		}
-		if !errors.Is(err, packHTTPStatus(http.StatusNotFound)) {
+		if !errors.Is(err, releaseHTTPStatus(http.StatusNotFound)) {
 			failure = err
 			continue
 		}
@@ -96,7 +82,7 @@ func mirrorAdditionalPacks(ctx context.Context, client *http.Client, parent curs
 		size, err := probeMirrorPack(ctx, client, id, name)
 		if err != nil {
 			// An alternate file may be a different artifact entirely.
-			if id != parent.ServerPackFileID && (errors.Is(err, packHTTPStatus(403)) || errors.Is(err, packHTTPStatus(404))) {
+			if id != parent.ServerPackFileID && (errors.Is(err, releaseHTTPStatus(403)) || errors.Is(err, releaseHTTPStatus(404))) {
 				continue
 			}
 			failure = err
@@ -117,7 +103,7 @@ func probeMirrorPack(ctx context.Context, client *http.Client, id int, name stri
 		return 0, err
 	}
 	req.Header.Set("Range", "bytes=0-3")
-	req.Header.Set("User-Agent", packUserAgent)
+	req.Header.Set("User-Agent", releaseUserAgent)
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, err
@@ -136,7 +122,7 @@ func probeMirrorPack(ctx context.Context, client *http.Client, id int, name stri
 		}
 	case http.StatusOK: // Some CDNs ignore Range; close after the first four bytes.
 	default:
-		return 0, packHTTPStatus(resp.StatusCode)
+		return 0, releaseHTTPStatus(resp.StatusCode)
 	}
 	var sig [4]byte
 	if size < 4 || size > maxServerPackArchiveBytes {
@@ -207,47 +193,11 @@ func getMiteClientChangelog(ctx context.Context, client *http.Client, clientID i
 	return "", errors.Join(failures...)
 }
 
-func packDownloadClient() *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.DialContext = (&net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}).DialContext
-	transport.TLSHandshakeTimeout = 8 * time.Second
-	transport.ResponseHeaderTimeout = 10 * time.Second
-	return &http.Client{Transport: transport, Timeout: 20 * time.Minute}
-}
-
 func downloadMiteServerPack(ctx context.Context, client *http.Client, mirrorFirst bool, release ServerPackRelease, destination string, report func(string, int64, int64)) error {
 	if !validServerPackRelease(release) {
 		return errors.New("invalid CurseForge server pack metadata")
 	}
-	var failures []error
-	for _, mirror := range []bool{mirrorFirst, !mirrorFirst} {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		attempt, cancel := context.WithCancel(ctx)
-		idle := time.AfterFunc(25*time.Second, cancel)
-		err := downloadPackSource(attempt, client, mirror, release, destination, func(phase string, n, total int64) {
-			idle.Reset(25 * time.Second)
-			if report != nil {
-				report(phase, n, total)
-			}
-		})
-		idle.Stop()
-		cancel()
-		if err == nil {
-			return nil
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		var localError *os.PathError
-		if errors.As(err, &localError) {
-			return err
-		}
-		if errors.Is(err, context.Canceled) {
-			err = errors.New("download stalled")
-		}
-		failures = append(failures, fmt.Errorf("%s: %w", packSourceName(mirror), err))
-	}
-	return errors.Join(failures...)
+	return downloadWithFallback(ctx, mirrorFirst, packSourceName, report, func(attempt context.Context, mirror bool, progress downloadReport) error {
+		return downloadPackSource(attempt, client, mirror, release, destination, progress)
+	})
 }
